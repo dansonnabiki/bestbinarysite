@@ -1,10 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Ban } from 'lucide-react';
+import { Ban, Radio, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Localize } from '@deriv-com/translations';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Footer, FooterBar } from '@/components/custom/footer';
 import { Header } from '@/components/custom/header';
 import { LoginPromptDialog } from '@/components/custom/login-prompt-dialog';
@@ -13,13 +16,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useAppTranslations } from '@/components/custom/i18n-provider';
 import { formatAmount } from '@/lib/locale-format';
-import { CurrentTickDisplay } from './current-tick-display';
-import { DigitStatsBar } from './digit-stats-bar';
-import { TradeControls } from './trade-controls';
 import { ConfigurableDigitsControls, ConfigurableBuyButton } from './configurable-digits-controls';
-import { TradeTypeChips } from '@/components/custom/trade-type-chips';
 import { SymbolSelector } from '@/components/custom/symbol-selector';
 import { ThemeToggle } from '@/components/custom/theme-toggle';
+import { CurrentTickDisplay } from './current-tick-display';
 import type {
   AuthState,
   DerivAccount,
@@ -81,6 +81,7 @@ export interface DigitsViewProps {
   activeSymbol: ActiveSymbol | null;
   selectSymbol: (symbol: string) => void;
   currentTick: Tick | null;
+  prices: number[];
   lastDigit: number | null;
   digitStats: DigitStats;
   pipSize: number;
@@ -127,6 +128,281 @@ export interface DigitsViewProps {
   onReorder?: (order: DigitsAppConfig['order']) => void;
 }
 
+type DashboardProps = Pick<
+  DigitsViewProps,
+  | 'symbols'
+  | 'activeSymbol'
+  | 'selectSymbol'
+  | 'currentTick'
+  | 'prices'
+  | 'lastDigit'
+  | 'digitStats'
+  | 'pipSize'
+  | 'tradeType'
+  | 'setTradeType'
+  | 'contractMode'
+  | 'setContractMode'
+  | 'selectedDigit'
+  | 'setSelectedDigit'
+  | 'stake'
+  | 'setStake'
+  | 'duration'
+  | 'setDuration'
+  | 'durationLimits'
+  | 'proposal'
+  | 'isProposalLoading'
+  | 'isConnected'
+  | 'isLoading'
+  | 'isBuying'
+> & { onBuy: () => Promise<void> };
+
+function TickLineChart({ prices }: { prices: number[] }) {
+  const points = useMemo(() => {
+    const values = prices.slice(-48).filter(Number.isFinite);
+    if (values.length < 2) return '';
+    const min = Math.min(...values);
+    const range = Math.max(...values) - min || 1;
+    return values
+      .map((value, index) => {
+        const x = (index / (values.length - 1)) * 100;
+        const y = 88 - ((value - min) / range) * 76;
+        return `${x},${y}`;
+      })
+      .join(' ');
+  }, [prices]);
+
+  return (
+    <svg className="h-32 w-full overflow-visible sm:h-40" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Live tick price chart">
+      <defs>
+        <linearGradient id="tick-chart-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stopColor="#34d399" stopOpacity=".25" />
+          <stop offset="100%" stopColor="#34d399" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {[25, 50, 75].map((y) => (
+        <line key={y} x1="0" x2="100" y1={y} y2={y} stroke="rgba(148,163,184,.14)" strokeDasharray="2 3" />
+      ))}
+      {points && (
+        <>
+          <polygon points={`0,100 ${points} 100,100`} fill="url(#tick-chart-fill)" />
+          <polyline points={points} fill="none" stroke="#34d399" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function StandardDigitsDashboard(props: DashboardProps) {
+  const {
+    symbols, activeSymbol, selectSymbol, currentTick, prices, lastDigit, digitStats,
+    pipSize, tradeType, setTradeType, contractMode, setContractMode, selectedDigit,
+    setSelectedDigit, stake, setStake, duration, setDuration, durationLimits,
+    proposal, isProposalLoading, isConnected, isLoading, isBuying, onBuy,
+  } = props;
+  const { localize, locale } = useAppTranslations();
+  const [autoMode, setAutoMode] = useState(false);
+  const [aiScanner, setAiScanner] = useState(false);
+  const [targetProfit, setTargetProfit] = useState('100');
+  const [targetLoss, setTargetLoss] = useState('50');
+  const [lossMultiple, setLossMultiple] = useState('2');
+  const contractOptions: Record<TradeType, { value: ContractMode; label: string }[]> = {
+    'matches-differs': [
+      { value: 'DIGITMATCH', label: localize('Matches') },
+      { value: 'DIGITDIFF', label: localize('Differs') },
+    ],
+    'even-odd': [
+      { value: 'DIGITEVEN', label: localize('Even') },
+      { value: 'DIGITODD', label: localize('Odd') },
+    ],
+    'over-under': [
+      { value: 'DIGITOVER', label: localize('Over') },
+      { value: 'DIGITUNDER', label: localize('Under') },
+    ],
+  };
+  const isMatchingMode = contractMode === 'DIGITMATCH' || contractMode === 'DIGITDIFF';
+  const isOverUnder = contractMode === 'DIGITOVER' || contractMode === 'DIGITUNDER';
+  const evenOddMode = tradeType === 'even-odd' && (contractMode === 'DIGITEVEN' || contractMode === 'DIGITODD');
+  const quickStake = (increment: number) => {
+    const next = (Number(stake) || 0) + increment;
+    setStake(Number.isInteger(next) ? String(next) : next.toFixed(2));
+  };
+  const chooseEvenOdd = (mode: 'DIGITEVEN' | 'DIGITODD') => {
+    if (!evenOddMode || contractMode !== mode) {
+      setTradeType('even-odd');
+      setContractMode(mode);
+      return;
+    }
+    void onBuy();
+  };
+
+  if (isLoading) {
+    return <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6"><Skeleton className="h-12 w-full rounded-xl" /><Skeleton className="h-64 w-full rounded-xl" /><Skeleton className="h-80 w-full rounded-xl" /></div>;
+  }
+
+  return (
+    <div className="dark min-h-[calc(100dvh-64px)] bg-[#080c12] pb-28 text-slate-100">
+      <div className="mx-auto w-full max-w-6xl space-y-4 px-3 py-4 sm:px-6 sm:py-6">
+        <div className="flex items-center gap-2 overflow-x-auto rounded-xl border border-white/[0.08] bg-[#101721] p-1.5">
+          {getDigitTradeTypeOptions(localize).map((option) => (
+            <button key={option.value} onClick={() => setTradeType(option.value)} className={`shrink-0 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${tradeType === option.value ? 'bg-emerald-400 text-slate-950' : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'}`}>
+              {option.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(340px,0.9fr)]">
+          <section className="space-y-4">
+            <Card className="overflow-hidden border-white/[0.08] bg-[#101721] text-white shadow-xl shadow-black/20">
+              <CardContent className="space-y-3 p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-[220px] flex-1">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Volatility index</p>
+                    <SymbolSelector symbols={symbols} activeSymbol={activeSymbol} onSymbolChange={selectSymbol} />
+                  </div>
+                  <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] px-3 py-2 text-right">
+                    <div className="flex items-center justify-end gap-1.5 text-[11px] font-medium uppercase tracking-wide text-emerald-300">
+                      <Radio className="h-3 w-3" /> Live
+                    </div>
+                    <p className="mt-1 font-mono text-lg font-bold tabular-nums text-white">{activeSymbol?.underlying_symbol ?? '—'}</p>
+                  </div>
+                </div>
+                <div className="flex items-end justify-between border-t border-white/[0.07] pt-3">
+                  <div>
+                    <p className="text-xs text-slate-500">Current price</p>
+                    <CurrentTickDisplay tick={currentTick} lastDigit={lastDigit} activeSymbol={activeSymbol} pipSize={pipSize} />
+                  </div>
+                  <span className="pb-2 text-xs text-slate-500">{digitStats.totalTicks} ticks observed</span>
+                </div>
+                <TickLineChart prices={prices} />
+              </CardContent>
+            </Card>
+
+            <Card className="border-white/[0.08] bg-[#101721] text-white">
+              <CardContent className="p-4 sm:p-5">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-semibold">Digit frequency</h2>
+                    <p className="mt-1 text-xs text-slate-500">Recent last-digit distribution</p>
+                  </div>
+                  <span className="text-xs text-slate-500">{digitStats.totalTicks} ticks</span>
+                </div>
+                <div className="grid grid-cols-5 gap-x-3 gap-y-3 sm:grid-cols-10">
+                  {digitStats.percentages.map((percentage, digit) => (
+                    <button key={digit} onClick={() => setSelectedDigit(digit)} className={`group flex min-w-0 flex-col gap-1.5 rounded-lg border p-2 text-left transition-colors ${selectedDigit === digit ? 'border-emerald-400/50 bg-emerald-400/[0.08]' : 'border-white/[0.06] bg-white/[0.02] hover:border-white/20'}`}>
+                      <span className={`text-sm font-bold tabular-nums ${selectedDigit === digit ? 'text-emerald-300' : 'text-slate-300'}`}>{digit}</span>
+                      <span className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+                        <span className="block h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, percentage)}%` }} />
+                      </span>
+                      <span className="text-[10px] tabular-nums text-slate-500">{percentage.toFixed(1)}%</span>
+                    </button>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-white/[0.08] bg-[#101721] text-white">
+              <CardContent className="p-4 sm:p-5">
+                <h2 className="mb-3 text-sm font-semibold">Last session</h2>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-lg bg-white/[0.035] p-3"><p className="text-[11px] text-slate-500">Ticks seen</p><p className="mt-1 text-lg font-bold tabular-nums">{digitStats.totalTicks}</p></div>
+                  <div className="rounded-lg bg-white/[0.035] p-3"><p className="text-[11px] text-slate-500">Last digit</p><p className="mt-1 text-lg font-bold tabular-nums text-emerald-300">{lastDigit ?? '—'}</p></div>
+                  <div className="rounded-lg bg-white/[0.035] p-3"><p className="text-[11px] text-slate-500">Market</p><p className="mt-1 truncate text-sm font-bold">{activeSymbol?.underlying_symbol ?? '—'}</p></div>
+                </div>
+              </CardContent>
+            </Card>
+          </section>
+
+          <section className="space-y-4">
+            <Card className="border-white/[0.08] bg-[#101721] text-white">
+              <CardContent className="space-y-5 p-4 sm:p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1 rounded-lg bg-white/[0.05] p-1">
+                    {(['Manual', 'Auto'] as const).map((mode) => (
+                      <button key={mode} onClick={() => setAutoMode(mode === 'Auto')} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${autoMode === (mode === 'Auto') ? 'bg-emerald-400 text-slate-950' : 'text-slate-400'}`}>{mode}</button>
+                    ))}
+                  </div>
+                  <button onClick={() => setAiScanner((enabled) => !enabled)} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${aiScanner ? 'border-violet-400/40 bg-violet-400/10 text-violet-200' : 'border-white/10 text-slate-400 hover:text-white'}`} aria-pressed={aiScanner}>
+                    <Sparkles className="h-3.5 w-3.5" /> AI Scanner <span className={`h-1.5 w-1.5 rounded-full ${aiScanner ? 'bg-violet-300' : 'bg-slate-600'}`} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    ['Target Profit', targetProfit, setTargetProfit],
+                    ['Target Loss', targetLoss, setTargetLoss],
+                    ['Loss Multiple', lossMultiple, setLossMultiple],
+                  ] as const).map(([label, value, setter]) => (
+                    <label key={label} className="min-w-0 space-y-1.5">
+                      <span className="block truncate text-[11px] text-slate-500">{label}</span>
+                      <Input type="number" min="0" value={value} onChange={(event) => setter(event.target.value)} className="h-10 border-white/10 bg-[#0b1119] px-2 text-sm text-white" />
+                    </label>
+                  ))}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="stake" className="text-xs font-medium text-slate-400">Stake</Label>
+                    <span className="text-xs text-slate-500">USD</span>
+                  </div>
+                  <Input id="stake" type="number" min="0" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} className="h-11 border-white/10 bg-[#0b1119] text-lg font-semibold text-white" />
+                  <div className="grid grid-cols-5 gap-2">
+                    {[1, 5, 10, 25, 50].map((increment) => (
+                      <button key={increment} onClick={() => quickStake(increment)} className="rounded-md border border-white/[0.08] bg-white/[0.03] py-1.5 text-xs font-medium text-slate-400 hover:border-emerald-400/30 hover:text-emerald-300">+{increment}</button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-1.5"><span className="block text-[11px] text-slate-500">Contract type</span>
+                    <div className="flex gap-1 rounded-lg bg-white/[0.04] p-1">
+                      {contractOptions[tradeType].map((option) => (
+                        <button key={option.value} onClick={() => setContractMode(option.value)} className={`flex-1 rounded-md py-2 text-xs font-semibold ${contractMode === option.value ? 'bg-white/10 text-white' : 'text-slate-500 hover:text-slate-300'}`}>{option.label}</button>
+                      ))}
+                    </div>
+                  </label>
+                  <label className="space-y-1.5"><span className="block text-[11px] text-slate-500">Duration</span>
+                    <div className="flex h-10 items-center rounded-lg border border-white/10 bg-[#0b1119] px-2">
+                      <Input type="number" min={durationLimits.min} max={durationLimits.max} value={duration} onChange={(event) => { const next = Number.parseInt(event.target.value, 10); if (!Number.isNaN(next)) setDuration(next); }} className="h-full border-0 bg-transparent px-1 text-sm text-white shadow-none focus-visible:ring-0" />
+                      <span className="text-[10px] text-slate-500">ticks</span>
+                    </div>
+                  </label>
+                </div>
+                {(isMatchingMode || isOverUnder) && (
+                  <div className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2">
+                    <span className="text-xs text-slate-400">{isMatchingMode ? 'Prediction digit' : 'Barrier digit'}</span>
+                    <div className="flex items-center gap-2"><button onClick={() => setSelectedDigit(Math.max(0, selectedDigit - 1))} className="h-7 w-7 rounded-md bg-white/[0.06] text-slate-300">−</button><span className="w-5 text-center font-mono font-bold text-emerald-300">{selectedDigit}</span><button onClick={() => setSelectedDigit(Math.min(9, selectedDigit + 1))} className="h-7 w-7 rounded-md bg-white/[0.06] text-slate-300">+</button></div>
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-white/[0.07] pt-3 text-sm">
+                  <span className="text-slate-400">Payout</span>
+                  {isProposalLoading ? <Skeleton className="h-4 w-20" /> : <span className="font-bold text-white">{proposal ? `${formatAmount(proposal.payout, locale)} USD` : '—'}</span>}
+                </div>
+                <Button onClick={() => void onBuy()} disabled={!isConnected || !proposal || isBuying} className="h-12 w-full bg-emerald-400 font-bold text-slate-950 hover:bg-emerald-300">
+                  {isBuying ? 'Placing trade…' : proposal ? `Place trade · ${formatAmount(proposal.askPrice, locale)} USD` : 'Waiting for proposal'}
+                </Button>
+              </CardContent>
+            </Card>
+          </section>
+        </div>
+
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-[#090d13]/95 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] backdrop-blur-xl">
+          <div className="mx-auto grid max-w-6xl grid-cols-2 gap-3">
+            {([
+              ['DIGITEVEN', 'Even', 'bg-emerald-400 hover:bg-emerald-300'],
+              ['DIGITODD', 'Odd', 'bg-rose-500 hover:bg-rose-400'],
+            ] as const).map(([mode, label, color]) => (
+              <button key={mode} onClick={() => chooseEvenOdd(mode)} disabled={isBuying} className={`flex min-h-14 items-center justify-between rounded-xl px-4 text-left font-bold text-slate-950 transition-colors disabled:opacity-60 ${color}`}>
+                <span>{label}{evenOddMode && contractMode === mode ? ' · Buy' : ''}</span>
+                <span className="text-right text-xs font-semibold leading-tight">{proposal && evenOddMode && contractMode === mode ? `${formatAmount(proposal.payout, locale)} USD` : 'Select · Payout'}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DigitsView({
   authState,
   accounts,
@@ -142,6 +418,7 @@ export function DigitsView({
   activeSymbol,
   selectSymbol,
   currentTick,
+  prices,
   lastDigit,
   digitStats,
   pipSize,
@@ -195,7 +472,6 @@ export function DigitsView({
   // regression.
   const inFlowFooter = !!appConfig && isMobile;
   const { localize, locale } = useAppTranslations();
-  const digitTradeTypeOptions = getDigitTradeTypeOptions(localize);
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
 
   // Logged-out Buy opens the login/sign-up prompt instead of sending a buy that
@@ -214,19 +490,17 @@ export function DigitsView({
     await buyContract();
   }, [editMode, authState, buyContract]);
 
-  // Purchase feedback for the configurable layouts lives HERE, not in
-  // ConfigurableDigitsControls: the desktop no-code layout mounts that
-  // component once per column, and a per-instance effect would fire every
-  // toast twice. The standard layout's TradeControls owns its own toasts, so
-  // these are gated on appConfig to keep a single owner per layout.
+  // Purchase feedback lives here for both layouts. The configurable desktop
+  // layout mounts its controls once per column, so per-instance effects would
+  // otherwise fire duplicate toasts.
   const hasAppConfig = !!appConfig;
   useEffect(() => {
-    if (!hasAppConfig || !buyError) return;
+    if (hasAppConfig || !buyError) return;
     toast.error(localize('Purchase Failed'), { description: buyError });
     clearBuyResult();
   }, [hasAppConfig, buyError, clearBuyResult, localize]);
   useEffect(() => {
-    if (!hasAppConfig || !buyResult) return;
+    if (hasAppConfig || !buyResult) return;
     toast.success(localize('Contract Purchased'), {
       description: localize(
         'Buy price: {{buyPrice}} USD | Payout: {{payout}} USD | Balance: {{balance}} USD',
@@ -406,164 +680,34 @@ export function DigitsView({
             )}
           </div>
         )
-      ) : isMobile ? (
-        /* Standard mobile layout (unchanged): trade type chips + main card. */
-        <div className="flex w-full max-w-7xl mx-auto flex-col px-3 py-2 sm:px-4 sm:py-4 gap-2 sm:gap-3 pb-10">
-          {isLoading ? (
-            <>
-              {/* Trade type chips skeleton */}
-              <div className="flex gap-2">
-                <Skeleton className="h-8 w-32 rounded-full" />
-                <Skeleton className="h-8 w-28 rounded-full" />
-                <Skeleton className="h-8 w-24 rounded-full" />
-              </div>
-              {/* Main card skeleton */}
-              <Skeleton className="w-full h-[420px] rounded-xl" />
-            </>
-          ) : (
-            <>
-              <TradeTypeChips
-                className="shrink-0"
-                value={tradeType}
-                options={digitTradeTypeOptions}
-                onValueChange={setTradeType}
-              />
-
-              <Card className="shrink-0 border shadow-sm mb-12">
-                <CardContent className="flex flex-col p-3 pt-3 sm:p-6 sm:pt-4 pb-2 sm:pb-6">
-                  {/* Symbol selector + tick display */}
-                  <div className="flex flex-col pb-4 pt-1 sm:pb-6 sm:pt-2">
-                    <SymbolSelector
-                      symbols={symbols}
-                      activeSymbol={activeSymbol}
-                      onSymbolChange={selectSymbol}
-                    />
-                    <div className="flex items-center justify-center min-h-24 sm:min-h-32">
-                      <CurrentTickDisplay
-                        tick={currentTick}
-                        lastDigit={lastDigit}
-                        activeSymbol={activeSymbol}
-                        pipSize={pipSize}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="border-t divide-y divide-border">
-                    {/* Digit stats — hidden for Even/Odd */}
-                    {tradeType !== 'even-odd' && (
-                      <div className="py-4 sm:py-6">
-                        <DigitStatsBar
-                          digitStats={digitStats}
-                          selectedDigit={selectedDigit}
-                          onDigitSelect={setSelectedDigit}
-                        />
-                      </div>
-                    )}
-
-                    {/* Trade controls */}
-                    <div className="pt-4 sm:pt-6">
-                      <TradeControls
-                        tradeType={tradeType}
-                        contractMode={contractMode}
-                        onContractModeChange={setContractMode}
-                        selectedDigit={selectedDigit}
-                        isConnected={isConnected}
-                        stake={stake}
-                        onStakeChange={setStake}
-                        duration={duration}
-                        onDurationChange={setDuration}
-                        durationLimits={durationLimits}
-                        proposal={proposal}
-                        isProposalLoading={isProposalLoading}
-                        onBuy={handleBuy}
-                        isBuying={isBuying}
-                        buyResult={buyResult}
-                        buyError={buyError}
-                        onClearBuyResult={clearBuyResult}
-                        isAuthenticated={authState === 'authenticated'}
-                        isMobile
-                      />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </>
-          )}
-        </div>
       ) : (
-        /* Standard desktop layout: the SAME two-column split as the no-code
-           desktop above — market data (symbol, tick, digit stats) left,
-           controls (trade type chips + trade controls) right — so both paths
-           look identical. The `lg:` guard plays the same first-paint role as
-           in the no-code grid (useIsMobile initialises to false). */
-        <div className="flex w-full max-w-5xl mx-auto flex-col px-4 py-4 pb-24">
-          {isLoading ? (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_440px]">
-              <Skeleton className="h-[420px] w-full rounded-xl" />
-              <Skeleton className="h-[420px] w-full rounded-xl" />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_440px]">
-              <Card data-testid="market-column">
-                <CardContent className="flex flex-col gap-4 pt-4">
-                  <SymbolSelector
-                    symbols={symbols}
-                    activeSymbol={activeSymbol}
-                    onSymbolChange={selectSymbol}
-                  />
-                  <div className="flex flex-1 items-center justify-center min-h-32">
-                    <CurrentTickDisplay
-                      tick={currentTick}
-                      lastDigit={lastDigit}
-                      activeSymbol={activeSymbol}
-                      pipSize={pipSize}
-                    />
-                  </div>
-                  {/* Digit stats — hidden for Even/Odd */}
-                  {tradeType !== 'even-odd' && (
-                    <DigitStatsBar
-                      digitStats={digitStats}
-                      selectedDigit={selectedDigit}
-                      onDigitSelect={setSelectedDigit}
-                    />
-                  )}
-                </CardContent>
-              </Card>
-              <Card data-testid="controls-column">
-                <CardContent className="flex flex-col gap-4 pt-4">
-                  {/* Rendered inside the controls card, so the edge fade is
-                      drawn in the card colour rather than the page background. */}
-                  <TradeTypeChips
-                    backdrop="card"
-                    value={tradeType}
-                    options={digitTradeTypeOptions}
-                    onValueChange={setTradeType}
-                  />
-                  <TradeControls
-                    tradeType={tradeType}
-                    contractMode={contractMode}
-                    onContractModeChange={setContractMode}
-                    selectedDigit={selectedDigit}
-                    isConnected={isConnected}
-                    stake={stake}
-                    onStakeChange={setStake}
-                    duration={duration}
-                    onDurationChange={setDuration}
-                    durationLimits={durationLimits}
-                    proposal={proposal}
-                    isProposalLoading={isProposalLoading}
-                    onBuy={handleBuy}
-                    isBuying={isBuying}
-                    buyResult={buyResult}
-                    buyError={buyError}
-                    onClearBuyResult={clearBuyResult}
-                    isAuthenticated={authState === 'authenticated'}
-                  />
-                </CardContent>
-              </Card>
-            </div>
-          )}
-        </div>
+        <StandardDigitsDashboard
+          symbols={symbols}
+          activeSymbol={activeSymbol}
+          selectSymbol={selectSymbol}
+          currentTick={currentTick}
+          prices={prices}
+          lastDigit={lastDigit}
+          digitStats={digitStats}
+          pipSize={pipSize}
+          tradeType={tradeType}
+          setTradeType={setTradeType}
+          contractMode={contractMode}
+          setContractMode={setContractMode}
+          selectedDigit={selectedDigit}
+          setSelectedDigit={setSelectedDigit}
+          stake={stake}
+          setStake={setStake}
+          duration={duration}
+          setDuration={setDuration}
+          durationLimits={durationLimits}
+          proposal={proposal}
+          isProposalLoading={isProposalLoading}
+          isConnected={isConnected}
+          isLoading={isLoading}
+          isBuying={isBuying}
+          onBuy={handleBuy}
+        />
       )}
 
       {pinBuy ? (
