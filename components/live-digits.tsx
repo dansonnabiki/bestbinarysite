@@ -67,6 +67,7 @@ export function LiveDigits({
       activeSymbol={trading.activeSymbol}
       selectSymbol={trading.selectSymbol}
       currentTick={trading.currentTick}
+      prices={trading.prices}
       lastDigit={trading.lastDigit}
       digitStats={trading.digitStats}
       pipSize={trading.pipSize}

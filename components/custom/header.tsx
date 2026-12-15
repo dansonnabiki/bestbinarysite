@@ -286,10 +286,10 @@ export function Header({
   }, [mobileMenuOpen]);
 
   const headerBar = (
-      <header ref={headerRef} className="sticky top-0 z-50 flex items-center justify-between px-4 py-3 border-b bg-background/80 backdrop-blur-sm">
+      <header ref={headerRef} className="dark sticky top-0 z-50 flex items-center justify-between border-b border-white/10 bg-[#090d13]/95 px-4 py-3 text-white backdrop-blur-sm">
       <div className="flex items-center gap-3 shrink-0">
         {!logoSrc || logoError ? (
-          <div className="w-8 h-8 rounded bg-primary/10 flex items-center justify-center text-primary font-bold text-sm">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-400/10 text-sm font-bold text-emerald-400">
             {logoLetter}
           </div>
         ) : (
@@ -297,12 +297,12 @@ export function Header({
           <img
             src={logoSrc}
             alt={localize('App Logo')}
-            className="h-8 w-auto object-contain"
+            className="h-9 w-auto object-contain"
             onError={() => setLogoError(true)}
           />
         )}
         {shouldShowName && (
-          <h1 className="text-lg font-semibold text-foreground hidden sm:block">
+          <h1 className="hidden text-lg font-semibold text-white sm:block">
             {resolvedName}
           </h1>
         )}
@@ -315,16 +315,16 @@ export function Header({
         {isAuthenticated && activeAccount && (
           <Popover open={accountSwitcherOpen} onOpenChange={setAccountSwitcherOpen}>
             <PopoverTrigger asChild>
-              <button className="flex min-w-0 items-center gap-2 rounded-lg border border-border px-3 hover:bg-muted/50 transition-colors">
+              <button className="flex min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1 hover:bg-white/[0.07] transition-colors">
                 <div className="min-w-0 text-left">
                   <AccountLabel type={activeAccount.account_type} />
-                  <p className="text-base font-bold text-foreground whitespace-nowrap truncate">
+                  <p className="whitespace-nowrap truncate text-base font-bold text-white">
                     {formatBalance(activeAccount.balance, locale)} {activeAccount.currency}
                   </p>
                 </div>
                 <svg
                   className={cn(
-                    'w-4 h-4 text-muted-foreground transition-transform',
+                    'w-4 h-4 text-slate-400 transition-transform',
                     accountSwitcherOpen && 'rotate-180'
                   )}
                   fill="none"
@@ -361,6 +361,17 @@ export function Header({
               </div>
             </PopoverContent>
           </Popover>
+        )}
+        {isAuthenticated && activeAccount && (
+          <Button
+            asChild
+            size="sm"
+            className="h-9 shrink-0 bg-emerald-400 px-4 font-semibold text-slate-950 hover:bg-emerald-300"
+          >
+            <a href="https://app.deriv.com/cashier/deposit" target="_blank" rel="noreferrer">
+              Deposit
+            </a>
+          </Button>
         )}
         <div className="hidden lg:flex items-center gap-3 shrink-0">
           <AuthButtons
